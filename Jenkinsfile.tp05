@@ -43,7 +43,7 @@ def verifierJdk(String jdk, String revision, String workspaceInitial) {
 }
 
 pipeline {
-    agent any
+    agent { label 'docker-tp05' }
 
     options {
         skipDefaultCheckout()
