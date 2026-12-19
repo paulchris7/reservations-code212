@@ -1,0 +1,113 @@
+def imageMaven(String jdk) {
+    "maven:3.9.11-eclipse-temurin-${jdk}"
+}
+
+def verifierJdk(String jdk, String revision, String workspaceInitial) {
+    stage("JDK ${jdk}") {
+        ws("${workspaceInitial}@tp05-jdk-${jdk}") {
+            dir("jdk-${jdk}") {
+                deleteDir()
+                checkout(
+                    changelog: false,
+                    poll: false,
+                    scm: scmGit(
+                        branches: [[name: revision]],
+                        userRemoteConfigs: [[
+                            url: 'https://github.com/paulchris7/reservations-code212.git',
+                            credentialsId: 'github-reservations-read'
+                        ]]
+                    )
+                )
+                def revisionConstruite = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
+                if (revisionConstruite != revision) {
+                    error("Révision JDK ${jdk} : ${revisionConstruite}, attendu : ${revision}")
+                }
+                echo "JDK ${jdk} | SHA ${revisionConstruite} | workspace ${pwd()}"
+                try {
+                    docker.image(imageMaven(jdk)).inside('-e MAVEN_CONFIG=/tmp/maven-config -e HOME=/tmp') {
+                        sh '''
+                            java -version
+                            mvn -version
+                            mvn -B -Dmaven.repo.local="$PWD/.m2-tp05" clean verify
+                        '''
+                    }
+                } finally {
+                    def rapports = 'target/surefire-reports/TEST-*.xml'
+                    // Une erreur avant Surefire peut laisser ce dossier vide.
+                    junit(testResults: rapports, allowEmptyResults: true)
+                }
+            }
+            archiveArtifacts(artifacts: "jdk-${jdk}/target/surefire-reports/TEST-*.xml")
+        }
+    }
+}
+
+pipeline {
+    agent any
+
+    options {
+        skipDefaultCheckout()
+        disableConcurrentBuilds()
+    }
+
+    parameters {
+        choice(name: 'MODE', choices: ['Diagnostic', 'Sequentiel', 'Parallele'],
+               description: 'Vérifier Docker ou exécuter les deux JDK.')
+    }
+
+    stages {
+        stage('Révision et images') {
+            steps {
+                checkout scm
+                script {
+                    env.TP05_REVISION = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
+                    sh 'docker version'
+                    for (String jdk in ['17', '21']) {
+                        def ref = imageMaven(jdk)
+                        if (params.MODE == 'Diagnostic') {
+                            docker.image(ref).pull()
+                        }
+                        sh "docker image inspect --format '{{.Id}} {{json .RepoDigests}}' ${ref}"
+                    }
+                }
+            }
+        }
+
+        stage('Diagnostic Docker') {
+            when {
+                expression { params.MODE == 'Diagnostic' }
+            }
+            steps {
+                script {
+                    for (String jdk in ['17', '21']) {
+                        docker.image(imageMaven(jdk)).inside('-e MAVEN_CONFIG=/tmp/maven-config -e HOME=/tmp') {
+                            sh 'test -f pom.xml && test -w . && java -version && mvn -version'
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Tests sur deux JDK') {
+            when {
+                expression { params.MODE != 'Diagnostic' }
+            }
+            steps {
+                script {
+                    def revision = env.TP05_REVISION
+                    def workspaceInitial = pwd()
+                    echo "Mode ${params.MODE} | SHA ${revision} | images déjà présentes | dépôts Maven locaux vides"
+                    def jdk17 = { verifierJdk('17', revision, workspaceInitial) }
+                    def jdk21 = { verifierJdk('21', revision, workspaceInitial) }
+
+                    if (params.MODE == 'Parallele') {
+                        parallel 'JDK 17': jdk17, 'JDK 21': jdk21
+                    } else {
+                        jdk17()
+                        jdk21()
+                    }
+                }
+            }
+        }
+    }
+}
