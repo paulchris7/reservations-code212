@@ -1,0 +1,85 @@
+pipeline {
+    agent any
+
+    options {
+        skipDefaultCheckout()
+        disableConcurrentBuilds()
+    }
+
+    stages {
+        stage('Build, Tests et Archivage') {
+            steps {
+                checkout scm
+                script {
+                    def sha = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
+                    echo "Branche=${env.BRANCH_NAME} | PR=${env.CHANGE_ID ?: 'aucune'} | SHA=${sha}"
+                    docker.image('maven:3.9.11-eclipse-temurin-17').inside('-e MAVEN_CONFIG=/tmp/maven-config -e HOME=/tmp') {
+                        sh 'mvn -B -Dmaven.repo.local="$PWD/.m2-tp06" clean verify'
+                    }
+                    sh '''
+                        test -f target/reservations-1.0.0.jar
+                        sha256sum target/reservations-1.0.0.jar | tee target/reservations-1.0.0.jar.sha256
+                    '''
+                }
+                archiveArtifacts artifacts: 'target/reservations-1.0.0.jar, target/reservations-1.0.0.jar.sha256', fingerprint: true
+                stash name: 'jar-valide', includes: 'target/reservations-1.0.0.jar, target/reservations-1.0.0.jar.sha256'
+            }
+            post {
+                always {
+                    junit 'target/surefire-reports/TEST-*.xml'
+                }
+            }
+        }
+
+        stage('Approbation humaine') {
+            when {
+                branch 'main'
+            }
+            steps {
+                timeout(time: 2, unit: 'MINUTES') {
+                    input message: 'Approuver la promotion et la vérification HTTP du JAR reservations-1.0.0.jar ?',
+                          ok: 'Promouvoir'
+                }
+            }
+        }
+
+        stage('Promotion et vérification HTTP') {
+            when {
+                branch 'main'
+            }
+            steps {
+                ws("${env.WORKSPACE}@tp06-promotion") {
+                    deleteDir()
+                    unstash 'jar-valide'
+                    sh '''#!/usr/bin/env bash
+                        set -euo pipefail
+                        sha256sum -c target/reservations-1.0.0.jar.sha256
+
+                        PORT=18081
+                        java -jar target/reservations-1.0.0.jar "$PORT" > app.log 2>&1 &
+                        APP_PID=$!
+                        trap 'kill "$APP_PID" 2>/dev/null || true; wait "$APP_PID" 2>/dev/null || true' EXIT
+
+                        OK=0
+                        for i in $(seq 1 15); do
+                            CODE=$(curl -sS -o body.txt -w '%{http_code}' "http://127.0.0.1:${PORT}/health" 2>/dev/null || true)
+                            BODY=$(tr -d '\r\n' < body.txt 2>/dev/null || true)
+                            if [ "$CODE" = "200" ] && [ "$BODY" = "ok" ]; then
+                                echo "Healthcheck OK (tentative ${i}) : HTTP ${CODE} | body=${BODY}"
+                                OK=1
+                                break
+                            fi
+                            sleep 1
+                        done
+
+                        if [ "$OK" -ne 1 ]; then
+                            echo "Échec du healthcheck sur le port ${PORT}. Logs du JAR :"
+                            cat app.log || true
+                            exit 1
+                        fi
+                    '''
+                }
+            }
+        }
+    }
+}
