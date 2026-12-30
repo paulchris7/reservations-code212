@@ -1,0 +1,27 @@
+pipeline {
+    agent any
+    options { skipDefaultCheckout(); disableConcurrentBuilds() }
+    stages {
+        stage('Checkout et Tests PostgreSQL/Flyway') {
+            steps {
+                checkout scm
+                script {
+                    def sha = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
+                    def sockGid = sh(script: "stat -c '%g' /var/run/docker.sock", returnStdout: true).trim()
+                    echo "Projet 02 | SHA=${sha} | Build #${env.BUILD_NUMBER}"
+                    docker.image('maven:3.9.11-eclipse-temurin-17').inside(
+                        "--network host --group-add ${sockGid} -v /var/run/docker.sock:/var/run/docker.sock -e TESTCONTAINERS_RYUK_DISABLED=true -e MAVEN_CONFIG=/tmp/maven-config -e HOME=/tmp"
+                    ) {
+                        sh 'mvn -B -Dmaven.repo.local="$HOME/.m2-p02" clean verify'
+                    }
+                }
+            }
+            post {
+                always { junit(testResults: 'target/surefire-reports/TEST-*.xml', allowEmptyResults: true) }
+            }
+        }
+        stage('Livraison autorisée') {
+            steps { echo 'Chantier 01 validé : suite PostgreSQL/Flyway verte.' }
+        }
+    }
+}
