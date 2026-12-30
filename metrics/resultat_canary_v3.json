@@ -1,0 +1,26 @@
+{
+  "seuil_p95_ms": 100.0,
+  "seuil_erreur_pct": 0.0,
+  "min_requetes": 30,
+  "v2_stable": {
+    "requetes": 30,
+    "erreurs": 0,
+    "taux_erreur_pct": 0.0,
+    "p50_ms": 2.07,
+    "p95_ms": 3.52,
+    "max_ms": 4.09,
+    "duree_fenetre_s": 0.06
+  },
+  "v3_degradee": {
+    "requetes": 30,
+    "erreurs": 0,
+    "taux_erreur_pct": 0.0,
+    "p50_ms": 352.47,
+    "p95_ms": 353.79,
+    "max_ms": 354.5,
+    "duree_fenetre_s": 10.58
+  },
+  "decision_v3": "DEPLOY_FAILED",
+  "v2_maintenue_http": 200,
+  "v2_maintenue_body": "ok"
+}
