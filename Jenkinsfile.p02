@@ -1,42 +1,112 @@
 pipeline {
     agent any
-    options { skipDefaultCheckout(); disableConcurrentBuilds() }
+
+    options {
+        disableConcurrentBuilds()
+    }
+
+    parameters {
+        string(
+            name: 'DIGEST_OVERRIDE',
+            defaultValue: '',
+            description: 'Laisser vide pour valider le digest reel du build, ou saisir un faux digest (ex: sha256:0000...dead) pour prouver le refus.'
+        )
+    }
+
     stages {
         stage('Tests PostgreSQL et Contrat Pact (Consommateur)') {
             steps {
-                checkout scm
                 script {
                     def sha = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
                     def sockGid = sh(script: "stat -c '%g' /var/run/docker.sock", returnStdout: true).trim()
                     echo "Projet 02 | SHA=${sha} | Build #${env.BUILD_NUMBER}"
                     docker.image('maven:3.9.11-eclipse-temurin-17').inside(
-                        "--network host --group-add ${sockGid} -v /var/run/docker.sock:/var/run/docker.sock -e TESTCONTAINERS_RYUK_DISABLED=true -e DOCKER_API_VERSION=1.44 -e MAVEN_CONFIG=/tmp/maven-config -e HOME=/tmp"
+                        "-v /var/run/docker.sock:/var/run/docker.sock --group-add ${sockGid} -e TESTCONTAINERS_RYUK_DISABLED=true"
                     ) {
-                        sh 'mvn -B -Dmaven.repo.local="$HOME/.m2-p02" clean test -Dtest=ServiceReservationsTest,PersistancePostgresTest,ContratResultatBuildConsumerPactTest'
+                        sh 'mvn -B -Dmaven.repo.local="$HOME/.m2-p02" test -Dtest="!ContratResultatBuildProviderPactTest"'
                     }
                 }
             }
-            post {
-                always { junit(testResults: 'target/surefire-reports/TEST-*.xml', allowEmptyResults: true) }
-            }
         }
+
         stage('Vérification Pact (Fournisseur)') {
             steps {
                 script {
-                    def sockGid = sh(script: "stat -c '%g' /var/run/docker.sock", returnStdout: true).trim()
-                    docker.image('maven:3.9.11-eclipse-temurin-17').inside(
-                        "--network host --group-add ${sockGid} -v /var/run/docker.sock:/var/run/docker.sock -e TESTCONTAINERS_RYUK_DISABLED=true -e DOCKER_API_VERSION=1.44 -e MAVEN_CONFIG=/tmp/maven-config -e HOME=/tmp"
-                    ) {
+                    docker.image('maven:3.9.11-eclipse-temurin-17').inside() {
                         sh 'mvn -B -Dmaven.repo.local="$HOME/.m2-p02" test -Dtest=ContratResultatBuildProviderPactTest'
                     }
                 }
             }
-            post {
-                always { junit(testResults: 'target/surefire-reports/TEST-ma.uca.code212.projets.ContratResultatBuildProviderPactTest.xml', allowEmptyResults: true) }
+        }
+
+        stage('Build JAR et SBOM CycloneDX') {
+            steps {
+                script {
+                    docker.image('maven:3.9.11-eclipse-temurin-17').inside() {
+                        sh 'mvn -B -Dmaven.repo.local="$HOME/.m2-p02" package -DskipTests org.cyclonedx:cyclonedx-maven-plugin:2.8.1:makeAggregateBom -DoutputFormat=json -DoutputName=bom'
+                    }
+                }
             }
         }
+
+        stage('Build Image, Push OCI et Provenance') {
+            steps {
+                script {
+                    def fullSha = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
+                    def shortSha = sh(script: 'git rev-parse --short HEAD', returnStdout: true).trim()
+                    def imageTag = "127.0.0.1:5000/code212-projets:${shortSha}"
+
+                    sh "docker build -t ${imageTag} ."
+                    sh "docker push ${imageTag}"
+
+                    def repoDigest = sh(
+                        script: "docker inspect --format='{{index .RepoDigests 0}}' ${imageTag}",
+                        returnStdout: true
+                    ).trim()
+                    def digestOnly = repoDigest.substring(repoDigest.indexOf('@') + 1)
+                    def jarSha = sh(script: "sha256sum target/code212-projets-1.0.0.jar | awk '{print \$1}'", returnStdout: true).trim()
+                    def sbomSha = sh(script: "sha256sum target/bom.json | awk '{print \$1}'", returnStdout: true).trim()
+                    def nowUtc = sh(script: "date -u +%Y-%m-%dT%H:%M:%SZ", returnStdout: true).trim()
+
+                    writeFile file: 'target/provenance.json', text: """{
+  "commit": "${fullSha}",
+  "buildNumber": ${env.BUILD_NUMBER},
+  "imageTag": "${imageTag}",
+  "imageRefByDigest": "${repoDigest}",
+  "imageDigest": "${digestOnly}",
+  "jarSha256": "${jarSha}",
+  "sbomFile": "target/bom.json",
+  "sbomSha256": "${sbomSha}",
+  "generatedAt": "${nowUtc}"
+}
+"""
+                    echo "=== Provenance generee ==="
+                    sh 'cat target/provenance.json'
+                    env.ACTUAL_DIGEST = digestOnly
+                }
+            }
+        }
+
+        stage('Contrôle de provenance (Digest)') {
+            steps {
+                script {
+                    def submitted = params.DIGEST_OVERRIDE?.trim() ? params.DIGEST_OVERRIDE.trim() : env.ACTUAL_DIGEST
+                    sh "./scripts/verifier_digest.sh '${env.ACTUAL_DIGEST}' '${submitted}'"
+                }
+            }
+        }
+
         stage('Promotion autorisée') {
-            steps { echo 'Chantiers 01 et 02 validés : persistance et contrat Pact verts.' }
+            steps {
+                echo "Chantiers 01, 02 et 03 validés : persistance, Pact, image OCI (${env.ACTUAL_DIGEST}) et SBOM CycloneDX verts."
+            }
+        }
+    }
+
+    post {
+        always {
+            junit allowEmptyResults: true, testResults: 'target/surefire-reports/*.xml'
+            archiveArtifacts artifacts: 'target/pacts/*.json, target/bom.json, target/provenance.json', allowEmptyArchive: true
         }
     }
 }
