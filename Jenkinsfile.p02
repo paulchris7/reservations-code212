@@ -10,7 +10,7 @@ pipeline {
                     def sockGid = sh(script: "stat -c '%g' /var/run/docker.sock", returnStdout: true).trim()
                     echo "Projet 02 | SHA=${sha} | Build #${env.BUILD_NUMBER}"
                     docker.image('maven:3.9.11-eclipse-temurin-17').inside(
-                        "--network host --group-add ${sockGid} -v /var/run/docker.sock:/var/run/docker.sock -e TESTCONTAINERS_RYUK_DISABLED=true -e MAVEN_CONFIG=/tmp/maven-config -e HOME=/tmp"
+                        "--network host --group-add ${sockGid} -v /var/run/docker.sock:/var/run/docker.sock -e TESTCONTAINERS_RYUK_DISABLED=true -e DOCKER_API_VERSION=1.44 -e MAVEN_CONFIG=/tmp/maven-config -e HOME=/tmp"
                     ) {
                         sh 'mvn -B -Dmaven.repo.local="$HOME/.m2-p02" clean verify'
                     }
