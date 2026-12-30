@@ -7,7 +7,7 @@ import java.nio.charset.StandardCharsets;
 
 public final class FournisseurResultatBuildHttp {
     // Basculer a true pour retablir le champ commit conforme au contrat Pact.
-    public static final boolean INCLURE_COMMIT = false;
+    public static final boolean INCLURE_COMMIT = true;
 
     private final HttpServer server;
 
