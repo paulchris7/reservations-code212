@@ -9,41 +9,26 @@ pipeline {
         string(
             name: 'DIGEST_OVERRIDE',
             defaultValue: '',
-            description: 'Laisser vide pour valider le digest reel du build, ou saisir un faux digest (ex: sha256:0000...dead) pour prouver le refus.'
+            description: 'Laisser vide pour valider le digest reel du build, ou saisir un faux digest pour prouver le refus.'
         )
     }
 
     stages {
-        stage('Tests PostgreSQL et Contrat Pact (Consommateur)') {
+        stage('Tests, Pact, JAR et SBOM (Conteneur Maven unique)') {
             steps {
                 script {
                     def sha = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
                     def sockGid = sh(script: "stat -c '%g' /var/run/docker.sock", returnStdout: true).trim()
-                    echo "Projet 02 | SHA=${sha} | Build #${env.BUILD_NUMBER}"
+                    echo "Projet 02 (Pipeline optimise) | SHA=${sha} | Build #${env.BUILD_NUMBER}"
                     docker.image('maven:3.9.11-eclipse-temurin-17').inside(
                         "-v /var/run/docker.sock:/var/run/docker.sock --group-add ${sockGid} -e TESTCONTAINERS_RYUK_DISABLED=true"
                     ) {
-                        sh 'mvn -B -Dmaven.repo.local="$HOME/.m2-p02" test -Dtest="!ContratResultatBuildProviderPactTest"'
-                    }
-                }
-            }
-        }
-
-        stage('Vérification Pact (Fournisseur)') {
-            steps {
-                script {
-                    docker.image('maven:3.9.11-eclipse-temurin-17').inside() {
-                        sh 'mvn -B -Dmaven.repo.local="$HOME/.m2-p02" test -Dtest=ContratResultatBuildProviderPactTest'
-                    }
-                }
-            }
-        }
-
-        stage('Build JAR et SBOM CycloneDX') {
-            steps {
-                script {
-                    docker.image('maven:3.9.11-eclipse-temurin-17').inside() {
-                        sh 'mvn -B -Dmaven.repo.local="$HOME/.m2-p02" package -DskipTests org.cyclonedx:cyclonedx-maven-plugin:2.8.1:makeAggregateBom -DoutputFormat=json -DoutputName=bom'
+                        sh '''
+                          set -euo pipefail
+                          mvn -B -Dmaven.repo.local="$HOME/.m2-p02" test -Dtest="!ContratResultatBuildProviderPactTest"
+                          mvn -B -Dmaven.repo.local="$HOME/.m2-p02" test -Dtest=ContratResultatBuildProviderPactTest -Dmaven.compiler.skip=true
+                          mvn -B -Dmaven.repo.local="$HOME/.m2-p02" package -DskipTests -Dmaven.compiler.skip=true org.cyclonedx:cyclonedx-maven-plugin:2.8.1:makeAggregateBom -DoutputFormat=json -DoutputName=bom
+                        '''
                     }
                 }
             }
@@ -80,8 +65,6 @@ pipeline {
   "generatedAt": "${nowUtc}"
 }
 """
-                    echo "=== Provenance generee ==="
-                    sh 'cat target/provenance.json'
                     env.ACTUAL_DIGEST = digestOnly
                 }
             }
@@ -98,7 +81,7 @@ pipeline {
 
         stage('Promotion autorisée') {
             steps {
-                echo "Chantiers 01, 02 et 03 validés : persistance, Pact, image OCI (${env.ACTUAL_DIGEST}) et SBOM CycloneDX verts."
+                echo "Pipeline optimise valide : persistance, Pact, image OCI (${env.ACTUAL_DIGEST}) et SBOM CycloneDX verts."
             }
         }
     }
