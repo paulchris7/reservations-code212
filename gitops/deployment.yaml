@@ -16,12 +16,12 @@ spec:
     spec:
       containers:
         - name: code212-projets
-          image: 127.0.0.1:5000/code212-projets@sha256:10c5876b05c80f1713b9535deb7bbdbb21cd73283661cddff12060ea889875c0
+          image: 127.0.0.1:5000/code212-projets@sha256:7063267587667c999a0db259a608772ad0be02f8e71a120ce8e36aad2caad336
           ports:
             - containerPort: 8080
           env:
             - name: APP_VERSION
-              value: "v2-revA"
+              value: "v3-revB"
             - name: SIMULATED_DELAY_MS
               value: "0"
           readinessProbe:
