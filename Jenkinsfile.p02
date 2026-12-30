@@ -24,7 +24,7 @@ pipeline {
                         "-v /var/run/docker.sock:/var/run/docker.sock --group-add ${sockGid} -e TESTCONTAINERS_RYUK_DISABLED=true"
                     ) {
                         sh '''
-                          set -euo pipefail
+                          set -eu
                           mvn -B -Dmaven.repo.local="$HOME/.m2-p02" test -Dtest="!ContratResultatBuildProviderPactTest"
                           mvn -B -Dmaven.repo.local="$HOME/.m2-p02" test -Dtest=ContratResultatBuildProviderPactTest -Dmaven.compiler.skip=true
                           mvn -B -Dmaven.repo.local="$HOME/.m2-p02" package -DskipTests -Dmaven.compiler.skip=true org.cyclonedx:cyclonedx-maven-plugin:2.8.1:makeAggregateBom -DoutputFormat=json -DoutputName=bom
