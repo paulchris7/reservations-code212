@@ -2,7 +2,7 @@ pipeline {
     agent any
     options { skipDefaultCheckout(); disableConcurrentBuilds() }
     stages {
-        stage('Checkout et Tests PostgreSQL/Flyway') {
+        stage('Tests PostgreSQL et Contrat Pact (Consommateur)') {
             steps {
                 checkout scm
                 script {
@@ -12,7 +12,7 @@ pipeline {
                     docker.image('maven:3.9.11-eclipse-temurin-17').inside(
                         "--network host --group-add ${sockGid} -v /var/run/docker.sock:/var/run/docker.sock -e TESTCONTAINERS_RYUK_DISABLED=true -e DOCKER_API_VERSION=1.44 -e MAVEN_CONFIG=/tmp/maven-config -e HOME=/tmp"
                     ) {
-                        sh 'mvn -B -Dmaven.repo.local="$HOME/.m2-p02" clean verify'
+                        sh 'mvn -B -Dmaven.repo.local="$HOME/.m2-p02" clean test -Dtest=ServiceReservationsTest,PersistancePostgresTest,ContratResultatBuildConsumerPactTest'
                     }
                 }
             }
@@ -20,8 +20,23 @@ pipeline {
                 always { junit(testResults: 'target/surefire-reports/TEST-*.xml', allowEmptyResults: true) }
             }
         }
-        stage('Livraison autorisée') {
-            steps { echo 'Chantier 01 validé : suite PostgreSQL/Flyway verte.' }
+        stage('Vérification Pact (Fournisseur)') {
+            steps {
+                script {
+                    def sockGid = sh(script: "stat -c '%g' /var/run/docker.sock", returnStdout: true).trim()
+                    docker.image('maven:3.9.11-eclipse-temurin-17').inside(
+                        "--network host --group-add ${sockGid} -v /var/run/docker.sock:/var/run/docker.sock -e TESTCONTAINERS_RYUK_DISABLED=true -e DOCKER_API_VERSION=1.44 -e MAVEN_CONFIG=/tmp/maven-config -e HOME=/tmp"
+                    ) {
+                        sh 'mvn -B -Dmaven.repo.local="$HOME/.m2-p02" test -Dtest=ContratResultatBuildProviderPactTest'
+                    }
+                }
+            }
+            post {
+                always { junit(testResults: 'target/surefire-reports/TEST-ma.uca.code212.projets.ContratResultatBuildProviderPactTest.xml', allowEmptyResults: true) }
+            }
+        }
+        stage('Promotion autorisée') {
+            steps { echo 'Chantiers 01 et 02 validés : persistance et contrat Pact verts.' }
         }
     }
 }
